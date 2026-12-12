@@ -1,0 +1,67 @@
+name: Build Amin Connect APK
+on: [workflow_dispatch, push]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Test transport
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          mkdir -p "$RUNNER_TEMP/amin-wire-test"
+          javac -d "$RUNNER_TEMP/amin-wire-test" app/src/main/java/ir/pelekan/aminconnect/Wire.java app/src/main/java/ir/pelekan/aminconnect/DialRoute.java app/src/main/java/ir/pelekan/aminconnect/CallStates.java app/src/main/java/ir/pelekan/aminconnect/Pcm16.java app/src/main/java/ir/pelekan/aminconnect/AudioRecovery.java tests/WireTest.java tests/DialRouteTest.java tests/RecoveryTest.java app/src/main/java/ir/pelekan/aminconnect/PhysicalPhase.java tests/PhysicalPhaseTest.java
+          java -cp "$RUNNER_TEMP/amin-wire-test" ir.pelekan.aminconnect.WireTest
+          java -cp "$RUNNER_TEMP/amin-wire-test" ir.pelekan.aminconnect.DialRouteTest
+          java -cp "$RUNNER_TEMP/amin-wire-test" ir.pelekan.aminconnect.RecoveryTest
+          java -cp "$RUNNER_TEMP/amin-wire-test" ir.pelekan.aminconnect.PhysicalPhaseTest
+          python3 tests/watchdog_test.py
+          python3 tests/receiver_policy_test.py
+      - name: Install Android SDK 35 (no legacy tools package)
+        shell: bash
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SDKMANAGER="$(command -v sdkmanager || true)"
+          if [ -z "$SDKMANAGER" ]; then
+            SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -path '*/bin/sdkmanager' -type f | sort -V | tail -n 1)"
+          fi
+          test -x "$SDKMANAGER"
+          export ANDROID_HOME="$SDK_ROOT"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          (set +o pipefail; yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null)
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install 'platforms;android-35' 'build-tools;35.0.0'
+          test -f "$SDK_ROOT/platforms/android-35/android.jar"
+          test -x "$SDK_ROOT/build-tools/35.0.0/apksigner"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Compile APK
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          gradle --no-daemon :app:assembleSenderDebug :app:assembleReceiverDebug
+          S=app/build/outputs/apk/sender/debug/app-sender-debug.apk
+          R=app/build/outputs/apk/receiver/debug/app-receiver-debug.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$S"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$R"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump permissions "$R" > "$RUNNER_TEMP/receiver-permissions.txt"
+          if grep -Eq "android.permission.(CALL_PHONE|ANSWER_PHONE_CALLS|READ_PHONE_STATE|READ_PHONE_NUMBERS|READ_CALL_LOG|WRITE_CALL_LOG|READ_SMS|WRITE_SMS|SEND_SMS|WRITE_SECURE_SETTINGS|WRITE_SETTINGS|INSTALL_PACKAGES|SYSTEM_ALERT_WINDOW|MANAGE_EXTERNAL_STORAGE|REQUEST_INSTALL_PACKAGES|DUMP)'" "$RUNNER_TEMP/receiver-permissions.txt"; then echo 'Forbidden receiver permission'; exit 1; fi
+          python3 - "$R" <<'PYAPK'
+          import sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              assert not any(b'Lir/pelekan/aminconnect/ShellBridge;' in z.read(n) for n in z.namelist() if n.startswith('classes') and n.endswith('.dex')), 'Bridge class in receiver APK'
+          PYAPK
+          mkdir -p "$GITHUB_WORKSPACE/amin-artifact"
+          cp "$S" "$GITHUB_WORKSPACE/amin-artifact/Amin-Connect-0.6-Sender-11T-Pro.apk"
+          cp "$R" "$GITHUB_WORKSPACE/amin-artifact/Amin-Connect-0.6-Receiver-18-Pro-Max.apk"
+          cp "$RUNNER_TEMP/receiver-permissions.txt" "$GITHUB_WORKSPACE/amin-artifact/"
+          cp setup-sim.ps1 bridge-watchdog.sh README.md راهنما.txt tests/result.txt "$GITHUB_WORKSPACE/amin-artifact/"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Amin-Connect-Dual-SIM-APK
+          path: amin-artifact/
+          if-no-files-found: error
