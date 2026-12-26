@@ -1856,7 +1856,7 @@ jobs:
         shell: bash
         run: |
           base64 -d "$RUNNER_TEMP/amin-source.b64" > "$RUNNER_TEMP/amin-source.tar.xz"
-          printf '%s  %s\n' '1b3ae1a730b1de01d2e1ec09588932e95e8aabeb9734b538742948b67424dbe7' "$RUNNER_TEMP/amin-source.tar.xz" | sha256sum -c -
+          printf '%s  %s\n' '63408035947706c7e45c0926b6d1030fbb64f9c5c41b5d01ce09e3570049ef2e' "$RUNNER_TEMP/amin-source.tar.xz" | sha256sum -c -
           tar -xJf "$RUNNER_TEMP/amin-source.tar.xz" -C "$RUNNER_TEMP/amin-connect"
           test -f "$RUNNER_TEMP/amin-connect/app/build.gradle"
       - uses: actions/setup-java@v4
